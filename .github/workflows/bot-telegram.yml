@@ -1,0 +1,103 @@
+name: Gmail Bot Telegram (Polling)
+
+on:
+  schedule:
+    # Lunes a Viernes, 2 turnos en horario laboral
+    # Peru = UTC-5
+    # 7AM Peru = 12:00 UTC  (turno 1: 7AM - 12:30PM)
+    # 1PM Peru = 18:00 UTC  (turno 2: 1PM - 6:30PM)
+    - cron: '0 12 * * 1-5'
+    - cron: '0 18 * * 1-5'
+
+  # Ejecutar manualmente desde GitHub
+  workflow_dispatch:
+
+# Solo una instancia del bot a la vez
+concurrency:
+  group: gmail-bot
+  cancel-in-progress: true
+
+jobs:
+  bot-polling:
+    runs-on: ubuntu-latest
+    timeout-minutes: 340  # ~5.6 horas (max GitHub Actions = 6h)
+
+    env:
+      PYTHONUNBUFFERED: '1'
+
+    steps:
+      - name: Checkout codigo
+        uses: actions/checkout@v4
+
+      - name: Configurar Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Instalar dependencias
+        run: pip install -r requirements.txt
+
+      - name: Restaurar memoria del bot
+        uses: actions/download-artifact@v4
+        with:
+          name: bot-memoria
+          path: .
+        continue-on-error: true
+
+      - name: Test conexion APIs
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          GH_MODELS_TOKEN: ${{ secrets.GH_MODELS_TOKEN }}
+          GOOGLE_TOKEN_JSON: ${{ secrets.GOOGLE_TOKEN_JSON }}
+        run: |
+          echo "=== Verificando APIs ==="
+
+          # Telegram
+          HTTP_TG=$(curl -s -o /dev/null -w "%{http_code}" \
+            "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/getMe")
+          echo "Telegram API: HTTP $HTTP_TG"
+
+          # GitHub Models
+          TOKEN_LLM="${GH_MODELS_TOKEN:-$GITHUB_TOKEN}"
+          HTTP_LLM=$(curl -s -o /dev/null -w "%{http_code}" \
+            "https://models.inference.ai.azure.com/chat/completions" \
+            -H "Authorization: Bearer $TOKEN_LLM" \
+            -H "Content-Type: application/json" \
+            -d '{"model":"gpt-4o-mini","messages":[{"role":"user","content":"di hola"}],"max_tokens":5}')
+          echo "GitHub Models API: HTTP $HTTP_LLM"
+
+          # Google Token
+          if [ -n "$GOOGLE_TOKEN_JSON" ]; then
+            echo "Google Token JSON: configurado (${#GOOGLE_TOKEN_JSON} chars)"
+          else
+            echo "Google Token JSON: NO CONFIGURADO"
+          fi
+
+          # Validar criticos
+          if [ "$HTTP_TG" != "200" ]; then
+            echo "ERROR: Telegram no responde. Abortando."
+            exit 1
+          fi
+          echo "=== Todo OK ==="
+
+      - name: Ejecutar bot en modo polling
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          GH_MODELS_TOKEN: ${{ secrets.GH_MODELS_TOKEN }}
+          GOOGLE_TOKEN_JSON: ${{ secrets.GOOGLE_TOKEN_JSON }}
+          AUTHORIZED_CHAT_IDS: ${{ secrets.AUTHORIZED_CHAT_IDS }}
+          CONTACT_ALIASES: ${{ secrets.CONTACT_ALIASES }}
+          LABEL_DESCRIPTIONS: ${{ secrets.LABEL_DESCRIPTIONS }}
+          MAX_RUNTIME_HOURS: '5.5'
+          HORA_FIN: '19'
+        run: python bot_polling_worker.py
+
+      - name: Guardar memoria del bot
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bot-memoria
+          path: memoria.json
+          retention-days: 90
+          if-no-files-found: ignore
+          overwrite: true

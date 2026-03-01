@@ -1,0 +1,29 @@
+# Credenciales y secretos - NUNCA incluir en imagen Docker
+.env
+.env.*
+credentials.json
+token.json
+memoria.json
+setup_secrets.sh
+
+# Git
+.git/
+.gitignore
+
+# Python cache
+__pycache__/
+*.pyc
+*.pyo
+.venv/
+venv/
+
+# Temporales
+temp_files/
+*.tmp
+
+# IDE
+.vscode/
+.idea/
+
+# Docs
+*.md
