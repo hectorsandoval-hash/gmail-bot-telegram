@@ -13,7 +13,7 @@ from email.mime.base import MIMEBase
 from email import encoders
 from datetime import datetime
 
-from config import PERU_TZ, CONTACT_ALIASES
+from config import PERU_TZ, CONTACT_ALIASES, LABEL_DESCRIPTIONS
 
 
 # ============================================================
@@ -379,7 +379,12 @@ def _construir_query(params: dict) -> str:
         parts.append(f"to:{recipient}")
 
     if params.get("label"):
-        parts.append(f"label:{params['label']}")
+        label_resuelto = _resolver_label(params["label"])
+        if label_resuelto:
+            parts.append(f"label:{label_resuelto}")
+        else:
+            # Label no encontrado: buscar como keyword en subject
+            parts.append(f"subject:{params['label']}")
 
     if params.get("subject_keywords"):
         for kw in params["subject_keywords"]:
@@ -412,6 +417,32 @@ def _construir_query(params: dict) -> str:
         parts.append("in:inbox")
 
     return " ".join(parts)
+
+
+def _resolver_label(label_input: str) -> str:
+    """Resuelve un nombre parcial de label al nombre completo de Gmail.
+    Busca en LABEL_DESCRIPTIONS. Retorna el nombre completo o '' si no existe."""
+    if not label_input:
+        return ""
+
+    label_lower = label_input.lower().strip()
+
+    # 1. Coincidencia exacta
+    for label_name in LABEL_DESCRIPTIONS:
+        if label_lower == label_name.lower():
+            return label_name
+
+    # 2. Coincidencia parcial (ej: "tareo" -> "Reportes/Tareo-Diario")
+    for label_name in LABEL_DESCRIPTIONS:
+        if label_lower in label_name.lower():
+            return label_name
+
+    # 3. Buscar en la descripcion (ej: "tareo" -> desc contiene "tareo")
+    for label_name, desc in LABEL_DESCRIPTIONS.items():
+        if label_lower in desc.lower():
+            return label_name
+
+    return ""
 
 
 def _resolver_contacto(nombre_o_email: str) -> str:
